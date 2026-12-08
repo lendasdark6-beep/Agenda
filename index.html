@@ -51,7 +51,7 @@ button{font:inherit;cursor:pointer}
 .btn.sm{padding:8px 10px;font-size:13px;border-radius:11px}
 .fab{position:fixed;right:16px;bottom:calc(88px + env(safe-area-inset-bottom));width:58px;height:58px;border-radius:50%;background:var(--p);color:#fff;border:0;font-size:30px;box-shadow:0 6px 16px rgba(124,58,237,.35);z-index:6}
 .tabs{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--bd);display:flex;padding-bottom:env(safe-area-inset-bottom);z-index:7}
-.tabs button{flex:1;background:none;border:0;padding:9px 0 8px;font-size:11px;color:var(--mu);position:relative}
+.tabs button{flex:1;background:none;border:0;padding:9px 0 8px;font-size:10.5px;color:var(--mu);position:relative}
 .tabs button span{display:block;font-size:20px}
 .tabs button.on{color:var(--p);font-weight:700}
 .bdg{position:absolute;top:4px;left:calc(50% + 6px);background:#ec4899;color:#fff;border-radius:99px;font-size:10px;font-style:normal;min-width:16px;height:16px;line-height:16px;padding:0 4px;display:none}
@@ -92,6 +92,9 @@ h3{margin:16px 0 8px;font-size:13px;color:var(--mu);text-transform:uppercase;let
 .lockbox h2{color:var(--pd);margin:6px 0 4px}
 .lockbox input{text-align:center;letter-spacing:.2em;font-size:22px;margin:12px 0}
 .linkbtn{background:none;border:0;color:var(--pd);text-decoration:underline;margin-top:14px;font-size:14px}
+.warn{background:#fff7ed;border:1px solid #fdba74;border-radius:18px;padding:14px;margin-bottom:10px}.warn h2{margin:0 0 4px;font-size:16px;color:#9a3412}
+.updb{background:#ecfdf5;border:1px solid #6ee7b7;border-radius:18px;padding:12px 14px;margin-bottom:10px}
+.qa{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 12px}.qa button{background:#fff;border:1px solid var(--bd);border-radius:14px;padding:12px 8px;font-size:13px;color:var(--pd);font-weight:600}.qa button span{display:block;font-size:22px}
 .hi{background:linear-gradient(135deg,#f5f3ff,#ede9fe);border:1px solid var(--bd);border-radius:18px;padding:14px;margin-bottom:10px}
 .hi h2{margin:0 0 4px;font-size:18px;color:var(--pd)}
 .hi p{margin:3px 0;font-size:14px;line-height:1.45}
@@ -113,6 +116,7 @@ h3{margin:16px 0 8px;font-size:13px;color:var(--mu);text-transform:uppercase;let
 <main id="main"></main>
 <button class="fab" id="fab">+</button>
 <nav class="tabs">
+  <button data-t="inicio"><span>🏠</span>Início<i class="bdg" id="bdg0"></i></button>
   <button data-t="agenda"><span>📅</span>Agenda<i class="bdg" id="bdg"></i></button>
   <button data-t="clientes"><span>👥</span>Clientes</button>
   <button data-t="servicos"><span>💜</span>Serviços</button>
@@ -202,7 +206,7 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 const cli=id=>db.clientes.find(c=>c.id===id);
 const srv=id=>db.servicos.find(s=>s.id===id);
 const today=()=>iso(new Date());
-let tab='agenda',mode='dia',day=today(),mon=day.slice(0,7);
+let tab='inicio',mode='dia',day=today(),mon=day.slice(0,7);
 let vf={srv:'',dur:60,per:'todos',n:14};
 
 /* ---------- diálogos (o navegador do celular bloqueia alert/confirm aqui) ---------- */
@@ -244,6 +248,9 @@ function waLink(a){const c=cli(a.cliente),k=contato(c);if(!k)return null;
 function pendentes(){const h=today(),lim=addD(h,+db.cfg.antec);
   return db.ags.filter(a=>a.data>=h&&a.data<=lim&&['agendado','confirmado'].includes(a.status)&&!a.lembrado).sort((a,b)=>(a.data+a.hora).localeCompare(b.data+b.hora))}
 
+function vencidos(){const h=today(),n=new Date(),m=n.getHours()*60+n.getMinutes();
+  return db.ags.filter(a=>['agendado','confirmado'].includes(a.status)&&(a.data<h||(a.data===h&&tm(a.hora)+a.dur<=m))).sort((a,b)=>(a.data+a.hora).localeCompare(b.data+b.hora))}
+
 /* ---------- navegação ---------- */
 function render(){
   if(locked)return;
@@ -251,11 +258,12 @@ function render(){
   $('#fab').style.display=tab==='resumo'?'none':'block';
   $('#hoje').style.display=tab==='agenda'&&mode!=='vagas'?'block':'none';
   const p=pendentes().length,b=$('#bdg');b.style.display=p?'block':'none';b.textContent=p;
-  ({agenda:vAgenda,clientes:vClientes,servicos:vServicos,resumo:vResumo})[tab]();
+  const v=vencidos().length,b0=$('#bdg0');b0.style.display=v?'block':'none';b0.textContent=v;
+  ({inicio:vInicio,agenda:vAgenda,clientes:vClientes,servicos:vServicos,resumo:vResumo})[tab]();
 }
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;render();scrollTo(0,0)});
 $('#hoje').onclick=()=>{day=today();mon=day.slice(0,7);render()};
-$('#fab').onclick=()=>({agenda:()=>fAg(null,{data:day}),clientes:()=>fCli(),servicos:()=>fSrv()})[tab]();
+$('#fab').onclick=()=>({inicio:()=>fAg(null,{data:today()}),agenda:()=>fAg(null,{data:day}),clientes:()=>fCli(),servicos:()=>fSrv()})[tab]();
 
 /* ---------- AGENDA ---------- */
 function card(a){const c=cli(a.cliente),s=srv(a.servico);
@@ -282,9 +290,8 @@ function bDia(el){
     strip+=`<div class="day ${d===day?'sel':''} ${db.ags.some(a=>a.data===d&&a.status!=='cancelado')?'dot':''}" data-d="${d}">${dt.toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','')}<b>${dt.getDate()}</b></div>`}
   const dur=db.servicos[0]?db.servicos[0].dur:60;
   const fs=freeSlots(day,dur,null);
-  el.innerHTML=`${day===today()?cartaoOi():''}<div class="nav"><button class="btn sec sm" id="pv">‹</button><input type="date" id="dp" value="${day}" style="flex:1;padding:8px"><button class="btn sec sm" id="nx">›</button></div><div class="strip">${strip}</div>`+listDay(day)+
+  el.innerHTML=`<div class="nav"><button class="btn sec sm" id="pv">‹</button><input type="date" id="dp" value="${day}" style="flex:1;padding:8px"><button class="btn sec sm" id="nx">›</button></div><div class="strip">${strip}</div>`+listDay(day)+
    `<h3>Horários vagos${trabalha(day)?'':' (dia sem expediente)'}</h3>`+(fs.length?`<div class="chips">${fs.map(h=>`<button class="chip free" data-h="${h}">${h}</button>`).join('')}</div><div class="hint">Toque num horário para marcar. Quer filtrar por período ou ver vários dias? Use a aba “Vagas”.</div>`:'<div class="hint">Sem horários vagos neste dia.</div>');
-  ligarOi();
   $('#pv').onclick=()=>{day=addD(day,-1);render()};$('#nx').onclick=()=>{day=addD(day,1);render()};
   $('#dp').onchange=e=>{if(e.target.value){day=e.target.value;render()}};
   document.querySelectorAll('.day').forEach(d=>d.onclick=()=>{day=d.dataset.d;render()});
@@ -483,6 +490,74 @@ function boasVindas(forcar){const p=db.cfg.perfil;if(locked||(!forcar&&(p.nome||
     db.cfg.perfil={nome:n,negocio:$('#w_b').value.trim(),pulou:false};save();close_();render()};
   $('#w_x').onclick=()=>{db.cfg.perfil.pulou=true;save();close_();render()}}
 
+/* ---------- INÍCIO ---------- */
+const APP_V='agenda-v6';
+let upd={nova:false,msg:'',em:0};
+function vInicio(){
+  $('#ttl').textContent='Início';$('#sub').textContent=fdate(today());
+  const h=today(),hoje=db.ags.filter(a=>a.data===h).sort((a,b)=>a.hora.localeCompare(b.hora));
+  const ve=vencidos(),mes=h.slice(0,7);
+  const prox=db.ags.filter(a=>a.data>h&&['agendado','confirmado'].includes(a.status)).sort((a,b)=>(a.data+a.hora).localeCompare(b.data+b.hora)).slice(0,3);
+  const recHoje=db.ags.filter(a=>a.pago&&a.data===h).reduce((t,a)=>t+a.preco,0),recMes=db.ags.filter(a=>a.pago&&a.data.startsWith(mes)).reduce((t,a)=>t+a.preco,0);
+  const aRec=db.ags.filter(a=>a.status==='atendido'&&!a.pago).reduce((t,a)=>t+a.preco,0),pe=pendentes().length;
+  $('#main').innerHTML=(upd.nova?`<div class="updb"><b>✨ Atualização disponível</b><div class="hint" style="margin:2px 0 8px">Há uma versão nova do app. Seus dados continuam no aparelho.</div><button class="btn sm" id="up_go">Atualizar agora</button></div>`:'')+
+    cartaoOi()+
+    (ve.length?`<div class="warn"><h2>⏳ ${ve.length} atendimento${ve.length>1?'s':''} para confirmar</h2><div class="hint" style="margin:0 0 8px">O horário já passou. Diga se foi realizado, se faltou ou se precisa remarcar, e como ficou o pagamento.</div><button class="btn sm" id="pv_go">Resolver agora</button></div>`:'')+
+    `<div class="qa"><button id="qa_n"><span>➕</span>Novo atendimento</button><button id="qa_v"><span>🔎</span>Horários vagos</button><button id="qa_l"><span>🔔</span>Lembretes${pe?` (${pe})`:''}</button><button id="qa_r"><span>📄</span>Relatório PDF</button></div>
+    <h3>Hoje</h3>${hoje.length?hoje.map(card).join(''):'<div class="empty">Nenhum atendimento hoje.</div>'}
+    ${prox.length?'<h3>Próximos</h3>'+prox.map(a=>`<div class="card li" data-ag="${a.id}"><div><div class="n">${esc((cli(a.cliente)||{}).nome||'')}</div><div class="s">${fbr(a.data)} às ${a.hora}</div></div><span class="badge b-${a.status}">${a.status}</span></div>`).join(''):''}
+    <h3>Seu financeiro</h3><div class="stats"><div class="stat"><b>${brl(recHoje)}</b><span>recebido hoje</span></div><div class="stat"><b>${brl(recMes)}</b><span>recebido no mês</span></div><div class="stat"><b>${brl(aRec)}</b><span>a receber</span></div></div>`;
+  ligarOi();bindCards();
+  document.querySelectorAll('[data-ag]').forEach(e=>e.onclick=()=>fAg(e.dataset.ag));
+  const g=(i,f)=>{const e=$(i);e&&(e.onclick=f)};
+  g('#pv_go',()=>fPend(true));g('#up_go',aplicarAtualizacao);
+  g('#qa_n',()=>fAg(null,{data:today()}));g('#qa_v',()=>{tab='agenda';mode='vagas';render();scrollTo(0,0)});g('#qa_l',()=>pendentes().length?fLembretes():say('Nenhum lembrete para enviar agora. 🎉'));g('#qa_r',fRelatorio);
+}
+
+/* ---------- ATENDIMENTOS QUE JÁ PASSARAM: confirmar ---------- */
+let pulados=new Set();
+function fPend(zerar){
+  if(zerar)pulados=new Set();
+  const todos=vencidos(),l=todos.filter(a=>!pulados.has(a.id));
+  if(!l.length){close_();render();return say(todos.length?'Os demais ficaram para depois. Eles continuam aparecendo no Início.':'Tudo em dia! 🎉 Nenhum atendimento esperando confirmação.')}
+  const a=l[0],c=cli(a.cliente),s=srv(a.servico),pos=todos.length-l.length+1;
+  const fim=(id,fn)=>{fn();save();fPend()};
+  open_(`<h2>Como foi o atendimento?</h2><div class="hint" style="margin:-6px 0 10px">${pos} de ${todos.length} para confirmar</div>
+  <div class="card" style="margin-bottom:12px"><div class="n">${esc(c?c.nome:'(cliente removido)')}</div><div class="s">${esc(s?s.nome:'')} · ${fbr(a.data)} às ${a.hora} · ${brl(a.preco)}</div></div>
+  <div id="q_box"><div class="actions" style="flex-direction:column">
+  <button class="btn" id="q_ok">✅ Foi realizado</button><button class="btn sec" id="q_f">❌ A cliente faltou</button><button class="btn sec" id="q_r">🔁 Remarcar</button><button class="btn sec" id="q_c">🚫 Foi cancelado</button></div>
+  <div class="actions"><button class="btn sec sm" id="q_p">Decidir depois</button><button class="btn sec sm" id="q_x">Fechar</button></div></div>`);
+  $('#q_x').onclick=()=>{close_();render()};
+  $('#q_p').onclick=()=>{pulados.add(a.id);fPend()};
+  $('#q_f').onclick=()=>fim(a.id,()=>{a.status='faltou'});
+  $('#q_c').onclick=()=>fim(a.id,()=>{a.status='cancelado'});
+  $('#q_r').onclick=()=>{close_();fAg(a.id,{status:'agendado'})};
+  $('#q_ok').onclick=()=>{
+    $('#q_box').innerHTML=`<label style="margin-top:0">Valor cobrado (R$)</label><input type="number" id="q_v" value="${a.preco}" min="0" step="0.01">
+    <label>Como foi pago?</label><div class="chips" id="q_pg" style="margin-top:0">${PAG.map(p=>`<button type="button" class="chip" data-p="${p}">${p}</button>`).join('')}</div>
+    <div class="chips"><button type="button" class="chip" id="q_pend">💸 Pagamento pendente</button></div>
+    <div class="actions"><button class="btn sec sm" id="q_vol">Voltar</button></div>`;
+    const v=()=>Math.max(0,+$('#q_v').value||0);
+    document.querySelectorAll('#q_pg .chip').forEach(b=>b.onclick=()=>fim(a.id,()=>{a.status='atendido';a.preco=v();a.pago=true;a.pagto=b.dataset.p}));
+    $('#q_pend').onclick=()=>fim(a.id,()=>{a.status='atendido';a.preco=v();a.pago=false;a.pagto=''});
+    $('#q_vol').onclick=()=>fPend()}}
+
+/* ---------- ATUALIZAÇÃO DO APP ---------- */
+async function verificarAtualizacao(manual){
+  upd.em=Date.now();
+  if(APP_V==='dev'||!/^https?:$/.test(location.protocol)){upd.msg='A verificação funciona no app instalado ou no endereço do site.';if(manual)render();return}
+  try{const r=await fetch('version.json?'+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json();
+    upd.nova=!!j&&typeof j.v==='string'&&j.v!==APP_V;upd.msg=upd.nova?'Há uma versão nova disponível.':'Você está na versão mais recente.'}
+  catch(e){upd.msg='Não consegui verificar agora. Confira a internet e tente de novo.'}
+  if(!locked)render()}
+async function aplicarAtualizacao(){
+  try{await saveChain}catch(e){}
+  try{if('serviceWorker' in navigator)for(const r of await navigator.serviceWorker.getRegistrations())await r.unregister();
+    if(window.caches)for(const k of await caches.keys())await caches.delete(k)}catch(e){}
+  location.reload()}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-upd.em>30*60000)verificarAtualizacao(false)});
+setTimeout(()=>verificarAtualizacao(false),1500);
+
 /* ---------- PIN: bloqueio, criptografia e apagar tudo ---------- */
 function lerTent(){try{return JSON.parse(localStorage.getItem(TK)||'{}')}catch(e){return{}}}
 function esperaSeg(){const t=lerTent();return t.ate&&t.ate>Date.now()?Math.ceil((t.ate-Date.now())/1000):0}
@@ -499,7 +574,7 @@ async function tentarAbrir(){
   if(!r){registrarFalha();$('#lk_p').value='';return erroLock(esperaSeg()?`PIN incorreto. Aguarde ${esperaSeg()} s.`:'PIN incorreto.')}
   try{localStorage.removeItem(TK)}catch(e){}
   cryptoKey=r.key;envMeta=lerEnvelope()||envMeta;db=sanitize(r.data)||vazio();locked=false;
-  $('#lock').style.display='none';$('#lk_p').value='';tab='agenda';render();boasVindas()}
+  $('#lock').style.display='none';$('#lk_p').value='';tab='inicio';render();boasVindas()}
 async function lock(){
   if(!cryptoKey||locked)return;await saveChain;if(!cryptoKey||locked)return;
   envMeta=lerEnvelope()||envMeta;locked=true;cryptoKey=null;db=vazio();
@@ -508,7 +583,7 @@ async function lock(){
 function apagarTudo(){
   try{localStorage.removeItem(KEY);localStorage.removeItem(TK)}catch(e){}
   cryptoKey=null;envMeta=null;locked=false;db=vazio();
-  $('#lock').style.display='none';$('#capa').style.display='none';close_();tab='agenda';mode='dia';day=today();render();boasVindas()}
+  $('#lock').style.display='none';$('#capa').style.display='none';close_();tab='inicio';mode='dia';day=today();render();boasVindas()}
 $('#lk_go').onclick=tentarAbrir;
 $('#lk_p').onkeydown=e=>{if(e.key==='Enter')tentarAbrir()};
 $('#lk_f').onclick=()=>ask('Sem o PIN não há como recuperar os dados deste aparelho. Você pode apagar tudo e começar do zero (depois, restaure um backup, se tiver). Apagar tudo?',apagarTudo);
@@ -562,23 +637,31 @@ async function desempacotar(txt){
   if(m[1]==='MA2'){if(typeof DecompressionStream==='undefined')throw new Error('compressao');
     u=new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())}
   return JSON.parse(new TextDecoder().decode(u))}
+let bkUrl=null;
 async function fBackupExportar(){
-  const texto=await empacotar();
-  open_(`<h2>Backup em Notas</h2><div class="hint" style="margin:-6px 0 10px"><b>1.</b> Toque em ${navigator.share?'“Enviar para Notas” e escolha o app Notas':'“Copiar”'}.<br><b>2.</b> No app Notas, ${navigator.share?'salve':'cole e salve'} com o título “Backup Agenda”.<br><b>3.</b> Trave a nota com cadeado: ela tem os dados das clientes.</div>
-  <textarea id="bk" rows="7" readonly style="font-size:12px">${esc(texto)}</textarea>
-  <div class="actions">${navigator.share?'<button class="btn" id="bk_n">Enviar para Notas</button>':''}<button class="btn ${navigator.share?'sec':''}" id="bk_c">Copiar</button><button class="btn sec" id="bk_x">Fechar</button></div>
-  <div class="hint">Este backup não é protegido pelo PIN. Quem abrir a nota consegue ler tudo.</div>`);
+  const texto=await empacotar(),d=new Date(),nome=`backup-agenda_${iso(d)}.txt`;
+  if(bkUrl)URL.revokeObjectURL(bkUrl);
+  const blob=new Blob([texto],{type:'text/plain;charset=utf-8'});bkUrl=URL.createObjectURL(blob);
+  const arq=typeof File!=='undefined'?new File([blob],nome,{type:'text/plain'}):null,pode=!!(arq&&navigator.canShare&&navigator.canShare({files:[arq]}));
+  open_(`<h2>Backup em arquivo</h2><div class="hint" style="margin:-6px 0 10px">Um arquivo de bloco de notas (<b>.txt</b>) com todos os seus dados.<br><b>1.</b> Toque em ${pode?'“Salvar / Enviar”':'“Baixar arquivo”'} e guarde em Arquivos, Drive, e-mail ou no próprio Notas.<br><b>2.</b> Para restaurar: Resumo &gt; Importar &gt; escolha o arquivo.</div>
+  <div class="card" style="margin-bottom:10px"><div class="n">📄 ${esc(nome)}</div><div class="s">${db.clientes.length} cliente${db.clientes.length===1?'':'s'} · ${db.ags.length} atendimento${db.ags.length===1?'':'s'} · ${Math.max(1,Math.round(texto.length/1024))} KB</div></div>
+  <div class="actions">${pode?'<button class="btn" id="bk_n">Salvar / Enviar</button>':''}<a class="btn ${pode?'sec':''}" id="bk_d" download="${esc(nome)}" href="${bkUrl}">Baixar arquivo</a><button class="btn sec" id="bk_x">Fechar</button></div>
+  <div class="hint">Este arquivo não é protegido pelo PIN. Quem abrir o arquivo consegue ler tudo: guarde em local seguro. Prefere copiar o texto? <span class="tap" id="bk_c">Copiar texto</span></div>
+  <textarea id="bk" style="display:none" readonly>${esc(texto)}</textarea>`);
   $('#bk_x').onclick=close_;
-  const n=$('#bk_n');n&&(n.onclick=()=>navigator.share({title:'Backup Agenda',text:texto}).catch(()=>{}));
-  $('#bk_c').onclick=async()=>{const t=$('#bk');t.select();try{await navigator.clipboard.writeText(t.value);say('Copiado! Agora cole no app Notas.')}catch(e){say('Não consegui copiar automaticamente. O texto está selecionado: use Copiar do celular.')}}}
+  const n=$('#bk_n');n&&(n.onclick=()=>navigator.share({files:[arq],title:'Backup Agenda'}).catch(()=>{}));
+  $('#bk_c').onclick=async()=>{try{await navigator.clipboard.writeText(texto);say('Texto copiado! Cole no app Notas.')}catch(e){say('Não consegui copiar automaticamente. Use “Baixar arquivo”.')}}}
 function fBackupImportar(){
-  open_(`<h2>Importar backup</h2><div class="hint" style="margin:-6px 0 10px">Abra a nota “Backup Agenda” no app Notas, copie <b>todo</b> o texto e cole aqui. Isso substitui os dados atuais.</div>
-  <textarea id="bk" rows="7" style="font-size:12px" placeholder="Cole o backup aqui"></textarea>
+  open_(`<h2>Importar backup</h2><div class="hint" style="margin:-6px 0 10px">Escolha o arquivo <b>.txt</b> do backup ou cole o texto dele abaixo. Isso substitui os dados atuais.</div>
+  <label style="margin-top:0">Arquivo do backup</label><input type="file" id="bk_f" accept=".txt,text/plain">
+  <label>Ou cole o texto</label><textarea id="bk" rows="5" style="font-size:12px" placeholder="Cole o backup aqui"></textarea>
   <div class="actions"><button class="btn sec" id="bk_p">Colar</button><button class="btn" id="bk_r">Restaurar</button><button class="btn sec" id="bk_x">Fechar</button></div>`);
   $('#bk_x').onclick=close_;
+  $('#bk_f').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(f.size>20e6)return say('Esse arquivo é grande demais para ser um backup da agenda.');
+    try{$('#bk').value=await f.text()}catch(x){say('Não consegui ler esse arquivo.')}};
   $('#bk_p').onclick=async()=>{try{$('#bk').value=await navigator.clipboard.readText()}catch(e){say('Não consegui colar automaticamente. Toque e segure no campo e escolha Colar.')}};
   $('#bk_r').onclick=async()=>{let j;
-    try{j=sanitize(await desempacotar($('#bk').value));if(!j)throw 0}catch(e){return say(e&&e.message==='compressao'?'Este navegador não abre esse tipo de backup. Gere o backup de novo neste aparelho ou atualize o navegador.':'Backup inválido. Copie o texto inteiro da nota, do começo ao fim.')}
+    try{j=sanitize(await desempacotar($('#bk').value));if(!j)throw 0}catch(e){return say(e&&e.message==='compressao'?'Este navegador não abre esse tipo de backup. Gere o backup de novo neste aparelho ou atualize o navegador.':'Backup inválido. Escolha o arquivo inteiro ou copie o texto do começo ao fim.')}
     ask(`Backup com ${j.clientes.length} cliente${j.clientes.length===1?'':'s'} e ${j.ags.length} atendimento${j.ags.length===1?'':'s'}. Substituir todos os dados atuais?`,()=>{db=j;save();close_();render()})}}
 
 /* ---------- RESUMO ---------- */
@@ -611,7 +694,8 @@ function vResumo(){
     <label>Bloquear automaticamente</label><select id="s_a">${[[0,'Ao sair do app'],[1,'Depois de 1 minuto fora do app'],[5,'Depois de 5 minutos fora do app'],[15,'Depois de 15 minutos fora do app']].map(([v,t])=>`<option value="${v}" ${db.cfg.trava===v?'selected':''}>${t}</option>`).join('')}</select>`
    :`<div class="n">🔓 Sem PIN</div><div class="hint" style="margin-top:2px">Quem abrir o app neste celular vê a agenda inteira. Crie um PIN para proteger e criptografar os dados.</div><div class="actions"><button class="btn sm" id="s_c">Criar PIN</button></div>`}
     <div class="actions"><button class="btn red sm" id="s_z">Apagar todos os dados</button></div></div>
-  <h3>Backup</h3><div class="card"><div class="hint" style="margin:0 0 10px">Os dados ficam só neste aparelho e neste navegador. Guarde um backup no app Notas de vez em quando.</div><div class="actions" style="margin:0"><button class="btn sec sm" id="b_e">Exportar para Notas</button><button class="btn sec sm" id="b_i">Importar</button></div></div>`;
+  <h3>Backup</h3><div class="card"><div class="hint" style="margin:0 0 10px">Os dados ficam só neste aparelho e neste navegador. Guarde um backup de vez em quando (arquivo .txt).</div><div class="actions" style="margin:0"><button class="btn sec sm" id="b_e">Exportar arquivo</button><button class="btn sec sm" id="b_i">Importar</button></div></div>
+  <h3>Sobre o app</h3><div class="card"><div class="n">Minha Agenda</div><div class="hint" style="margin:2px 0 8px">Versão ${esc(APP_V==='dev'?'de teste':APP_V.replace('agenda-',''))}${upd.msg?' · '+esc(upd.msg):''}</div><div class="actions" style="margin:0">${upd.nova?'<button class="btn sm" id="up_go">Atualizar agora</button>':''}<button class="btn sec sm" id="up_ck">Verificar atualização</button></div></div>`;
   document.querySelectorAll('[data-ag]').forEach(e=>e.onclick=()=>fAg(e.dataset.ag));
   document.querySelectorAll('#g_d .chip').forEach(c=>c.onclick=()=>c.classList.toggle('on'));
   $('#r_open').onclick=fRelatorio;
@@ -622,6 +706,7 @@ function vResumo(){
   const sa=$('#s_a');sa&&(sa.onchange=e=>{db.cfg.trava=+e.target.value;save()});
   $('#s_z').onclick=()=>ask('Apagar TODOS os dados deste aparelho? Clientes, atendimentos e configurações serão perdidos e não dá para desfazer. Faça um backup antes, se quiser guardar.',()=>ask('Última confirmação: apagar tudo mesmo?',apagarTudo));
   $('#b_e').onclick=fBackupExportar;$('#b_i').onclick=fBackupImportar;
+  $('#up_ck').onclick=async()=>{$('#up_ck').disabled=true;$('#up_ck').textContent='Verificando…';await verificarAtualizacao(true)};const ug=$('#up_go');ug&&(ug.onclick=aplicarAtualizacao);
 }
 /* ---------- RELATÓRIO FINANCEIRO EM PDF (gerador próprio, sem bibliotecas) ---------- */
 const HW='278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584'.split(' ').map(Number),HWB='278 333 474 556 556 889 722 238 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 333 333 584 584 584 611 975 722 722 722 722 667 611 778 722 278 556 722 611 833 722 778 667 778 722 667 611 722 667 944 667 667 611 333 278 333 584 556 333 556 611 556 611 556 333 611 611 278 278 556 278 889 611 611 611 611 389 556 333 611 556 778 556 556 500 389 280 389 584'.split(' ').map(Number);
