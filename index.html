@@ -86,6 +86,16 @@ h3{margin:16px 0 8px;font-size:13px;color:var(--mu);text-transform:uppercase;let
 .cell.sel{background:var(--p);color:#fff;border-color:var(--p)}.cell.sel i{background:#fff;color:var(--pd)}
 .bar{height:8px;border-radius:99px;background:var(--pl);margin-top:4px;overflow:hidden}.bar>div{height:100%;background:var(--pm);border-radius:99px}
 .wk{display:flex;gap:6px}.wk .chip{flex:1;padding:8px 0;text-align:center}
+#lock,#capa{position:fixed;inset:0;z-index:100;background:linear-gradient(180deg,#f1eaff,#faf8ff);display:none;align-items:center;justify-content:center;padding:24px}
+.lockbox{width:100%;max-width:340px;text-align:center}
+.lockicon{font-size:46px}
+.lockbox h2{color:var(--pd);margin:6px 0 4px}
+.lockbox input{text-align:center;letter-spacing:.2em;font-size:22px;margin:12px 0}
+.linkbtn{background:none;border:0;color:var(--pd);text-decoration:underline;margin-top:14px;font-size:14px}
+.hi{background:linear-gradient(135deg,#f5f3ff,#ede9fe);border:1px solid var(--bd);border-radius:18px;padding:14px;margin-bottom:10px}
+.hi h2{margin:0 0 4px;font-size:18px;color:var(--pd)}
+.hi p{margin:3px 0;font-size:14px;line-height:1.45}
+.tap{cursor:pointer;text-decoration:underline;text-decoration-color:var(--pm);text-underline-offset:3px}
 </style>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
@@ -109,14 +119,19 @@ h3{margin:16px 0 8px;font-size:13px;color:var(--mu);text-transform:uppercase;let
   <button data-t="resumo"><span>📊</span>Resumo</button>
 </nav>
 <div id="modal" class="modal" style="display:none"><div class="sheet" id="sheet"></div></div>
+<div id="lock"><div class="lockbox"><div class="lockicon">🔒</div><h2>Minha Agenda</h2><div class="hint" id="lk_s">Digite seu PIN para abrir</div>
+<input id="lk_p" type="password" autocomplete="off" inputmode="numeric" maxlength="32" aria-label="PIN">
+<div id="lk_e" class="err" style="display:none"></div><button class="btn" id="lk_go" style="width:100%">Abrir</button><button class="linkbtn" id="lk_f">Esqueci o PIN</button></div></div>
+<div id="capa"><div class="lockbox"><div class="lockicon">💜</div><h2>Minha Agenda</h2></div></div>
 
 <script>
 const KEY='agenda_v1';
 const PAG=['Pix','Dinheiro','Cartão de débito','Cartão de crédito','Transferência','Outro'];
-const DEF_MSG='Olá {nome}! Passando para lembrar {atendimento} {quando} às {hora}. Pode confirmar sua presença? 💜';
+const DEF_MSG='Oi {nome}! Aqui é {eu}. Passando para lembrar {atendimento} {quando} às {hora}. Pode confirmar sua presença? 💜';
+const PREV_MSG='Olá {nome}! Passando para lembrar {atendimento} {quando} às {hora}. Pode confirmar sua presença? 💜';
 const OLD_MSG='Olá {nome}! Passando para lembrar do seu atendimento {quando} às {hora}. Pode confirmar sua presença? 💜';
 /* Validação: tudo que vem do armazenamento ou de um backup é normalizado antes de usar (evita código injetado). */
-const CFG0={ini:'08:00',fim:'18:00',passo:30,dias:[1,2,3,4,5,6],antec:1,msg:DEF_MSG};
+const CFG0={ini:'08:00',fim:'18:00',passo:30,dias:[1,2,3,4,5,6],antec:1,msg:DEF_MSG,trava:1};
 const STS=['agendado','confirmado','atendido','faltou','cancelado'];
 const sid=v=>String(v??'').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,40);
 const sstr=(v,n)=>String(v??'').slice(0,n);
@@ -135,13 +150,41 @@ function sanitize(j){
   const hm=/^([01]\d|2[0-3]):[0-5]\d$/;
   o.cfg={ini:hm.test(cf.ini)?cf.ini:CFG0.ini,fim:hm.test(cf.fim)?cf.fim:CFG0.fim,passo:[15,30,45,60].includes(+cf.passo)?+cf.passo:30,
     dias:Array.isArray(cf.dias)?[...new Set(cf.dias.map(Number).filter(n=>Number.isInteger(n)&&n>=0&&n<=6))]:CFG0.dias,
-    antec:[0,1,2].includes(+cf.antec)?+cf.antec:1,msg:cf.msg?sstr(cf.msg,500):DEF_MSG};
-  if(/Confirmando seu atendimento/.test(o.cfg.msg)||o.cfg.msg===OLD_MSG)o.cfg.msg=DEF_MSG;
+    antec:[0,1,2].includes(+cf.antec)?+cf.antec:1,msg:cf.msg?sstr(cf.msg,500):DEF_MSG,trava:[0,1,5,15].includes(+cf.trava)?+cf.trava:1};
+  const pf=isObj(cf.perfil)?cf.perfil:{};
+  o.cfg.perfil={nome:sstr(pf.nome,60).trim(),negocio:sstr(pf.negocio,80).trim(),pulou:!!pf.pulou};
+  if(/Confirmando seu atendimento/.test(o.cfg.msg)||o.cfg.msg===OLD_MSG||o.cfg.msg===PREV_MSG)o.cfg.msg=DEF_MSG;
   return o}
+/* ---------- armazenamento (texto simples ou criptografado com PIN) ---------- */
+const subtle=(window.crypto&&crypto.subtle)||null;
+const TK='agenda_tent';
+const vazio=()=>sanitize({clientes:[],servicos:[],ags:[],cfg:{}});
+const isEnv=o=>isObj(o)&&o.enc===2&&['salt','iv','ct'].every(k=>typeof o[k]==='string');
 let stored=null;try{stored=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){}
-let db=sanitize(stored)||sanitize({clientes:[],servicos:[],ags:[],cfg:{}});
-let saveFail=false;
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){if(!saveFail){saveFail=true;say('Este navegador não permitiu salvar os dados. Saia do modo privado/anônimo.')}}};
+let locked=false,cryptoKey=null,envMeta=null,db;
+if(isEnv(stored)){locked=true;envMeta=stored;db=vazio()}else db=sanitize(stored)||vazio();
+let saveFail=false,saveChain=Promise.resolve();
+const b64=u=>{let s='';for(let i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s)};
+const unb64=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+async function derive(pin,salt,iter){const k=await subtle.importKey('raw',new TextEncoder().encode(pin),'PBKDF2',false,['deriveKey']);
+  return subtle.deriveKey({name:'PBKDF2',salt,iterations:iter,hash:'SHA-256'},k,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+async function selar(){const iv=crypto.getRandomValues(new Uint8Array(12));
+  const ct=new Uint8Array(await subtle.encrypt({name:'AES-GCM',iv},cryptoKey,new TextEncoder().encode(JSON.stringify(db))));
+  return JSON.stringify({enc:2,iter:envMeta.iter,salt:envMeta.salt,num:!!envMeta.num,iv:b64(iv),ct:b64(ct)})}
+async function abrir(env,pin){try{if(!isEnv(env)||!(env.iter>=100000&&env.iter<=1000000))return null;
+  const key=await derive(pin,unb64(env.salt),env.iter);
+  const pt=await subtle.decrypt({name:'AES-GCM',iv:unb64(env.iv)},key,unb64(env.ct));
+  return{key,data:JSON.parse(new TextDecoder().decode(pt))}}catch(e){return null}}
+function persist(str){try{localStorage.setItem(KEY,str)}catch(e){if(!saveFail){saveFail=true;say('Este navegador não permitiu salvar os dados. Saia do modo privado/anônimo.')}}}
+const save=()=>{
+  if(locked)return;
+  if(!cryptoKey){persist(JSON.stringify(db));return}
+  saveChain=saveChain.then(async()=>{if(locked||!cryptoKey)return;persist(await selar())}).catch(()=>{});
+};
+async function definirPin(pin){const salt=crypto.getRandomValues(new Uint8Array(16));
+  await saveChain;envMeta={iter:250000,salt:b64(salt),num:/^\d+$/.test(pin)};
+  cryptoKey=await derive(pin,salt,envMeta.iter);persist(await selar())}
+function lerEnvelope(){try{const e=JSON.parse(localStorage.getItem(KEY)||'null');return isEnv(e)?e:null}catch(e){return null}}
 const uid=()=>Math.random().toString(36).slice(2,9);
 const $=s=>document.querySelector(s);
 const iso=d=>{const z=new Date(d.getTime()-d.getTimezoneOffset()*6e4);return z.toISOString().slice(0,10)};
@@ -165,7 +208,7 @@ let vf={srv:'',dur:60,per:'todos',n:14};
 /* ---------- diálogos (o navegador do celular bloqueia alert/confirm aqui) ---------- */
 function say(msg){dlg(msg)}
 function ask(msg,ok){dlg(msg,ok)}
-function dlg(msg,ok){const d=document.createElement('div');d.className='modal';d.style.cssText='z-index:40;align-items:center;justify-content:center;padding:24px';
+function dlg(msg,ok){const d=document.createElement('div');d.className='modal';d.style.cssText='z-index:200;align-items:center;justify-content:center;padding:24px';
   d.innerHTML=`<div class="sheet" style="border-radius:18px;max-width:340px;padding:18px"><div style="font-size:16px;line-height:1.4">${esc(msg)}</div><div class="actions"><button class="btn" id="dk">${ok?'Confirmar':'OK'}</button>${ok?'<button class="btn sec" id="dc">Cancelar</button>':''}</div></div>`;
   document.body.appendChild(d);d.querySelector('#dk').onclick=()=>{d.remove();ok&&ok()};const c=d.querySelector('#dc');c&&(c.onclick=()=>d.remove())}
 function open_(html){$('#sheet').innerHTML=html;$('#modal').style.display='flex'}
@@ -192,6 +235,8 @@ function contato(c){if(!c)return null;
 function waLink(a){const c=cli(a.cliente),k=contato(c);if(!k)return null;
   const primeiro=x=>x.nome.split(' ')[0];
   let msg=db.cfg.msg;
+  const pf=db.cfg.perfil,eu=pf.nome?(pf.negocio?`${pf.nome} (${pf.negocio})`:pf.nome):'';
+  msg=msg.replace(/Aqui é \{eu\}\.?\s*/g,eu?`Aqui é ${eu}. `:'').replace(/\{eu\}/g,eu).replace(/\{negocio\}/g,pf.negocio);
   if(k.via&&!msg.includes('{atendimento}'))msg+=' (atendimento de {cliente})';
   const txt=msg.replace(/\{atendimento\}/g,k.via?'o atendimento de '+primeiro(c):'seu atendimento').replace(/\{nome\}/g,primeiro(k.dono)).replace(/\{cliente\}/g,primeiro(c))
     .replace(/\{data\}/g,fbr(a.data)).replace(/\{hora\}/g,a.hora).replace(/\{quando\}/g,quando(a.data)).replace(/\{servico\}/g,(srv(a.servico)||{}).nome||'');
@@ -201,6 +246,7 @@ function pendentes(){const h=today(),lim=addD(h,+db.cfg.antec);
 
 /* ---------- navegação ---------- */
 function render(){
+  if(locked)return;
   document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
   $('#fab').style.display=tab==='resumo'?'none':'block';
   $('#hoje').style.display=tab==='agenda'&&mode!=='vagas'?'block':'none';
@@ -236,8 +282,9 @@ function bDia(el){
     strip+=`<div class="day ${d===day?'sel':''} ${db.ags.some(a=>a.data===d&&a.status!=='cancelado')?'dot':''}" data-d="${d}">${dt.toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','')}<b>${dt.getDate()}</b></div>`}
   const dur=db.servicos[0]?db.servicos[0].dur:60;
   const fs=freeSlots(day,dur,null);
-  el.innerHTML=`<div class="nav"><button class="btn sec sm" id="pv">‹</button><input type="date" id="dp" value="${day}" style="flex:1;padding:8px"><button class="btn sec sm" id="nx">›</button></div><div class="strip">${strip}</div>`+listDay(day)+
+  el.innerHTML=`${day===today()?cartaoOi():''}<div class="nav"><button class="btn sec sm" id="pv">‹</button><input type="date" id="dp" value="${day}" style="flex:1;padding:8px"><button class="btn sec sm" id="nx">›</button></div><div class="strip">${strip}</div>`+listDay(day)+
    `<h3>Horários vagos${trabalha(day)?'':' (dia sem expediente)'}</h3>`+(fs.length?`<div class="chips">${fs.map(h=>`<button class="chip free" data-h="${h}">${h}</button>`).join('')}</div><div class="hint">Toque num horário para marcar. Quer filtrar por período ou ver vários dias? Use a aba “Vagas”.</div>`:'<div class="hint">Sem horários vagos neste dia.</div>');
+  ligarOi();
   $('#pv').onclick=()=>{day=addD(day,-1);render()};$('#nx').onclick=()=>{day=addD(day,1);render()};
   $('#dp').onchange=e=>{if(e.target.value){day=e.target.value;render()}};
   document.querySelectorAll('.day').forEach(d=>d.onclick=()=>{day=d.dataset.d;render()});
@@ -403,6 +450,137 @@ function fSrv(id){
   if(id)$('#s_x').onclick=()=>{if(db.servicos.length<2)return say('Mantenha ao menos um serviço.');ask('Excluir serviço?',()=>{db.servicos=db.servicos.filter(x=>x.id!==id);save();close_();render()})};
 }
 
+/* ---------- SAUDAÇÃO E CADASTRO DA USUÁRIA ---------- */
+function cartaoOi(){
+  const n=new Date(),h=n.getHours(),nome=db.cfg.perfil.nome,hoje=today(),hm=String(h).padStart(2,'0')+':'+String(n.getMinutes()).padStart(2,'0');
+  const sau=(h<12?'Bom dia':h<18?'Boa tarde':'Boa noite')+(nome?', '+esc(nome):'')+'! 👋';
+  const dia=db.ags.filter(a=>a.data===hoje&&a.status!=='cancelado').sort((a,b)=>a.hora.localeCompare(b.hora));
+  const L=[];
+  if(dia.length){
+    const fim=mt(Math.max(...dia.map(a=>tm(a.hora)+a.dur)));
+    L.push(`Você tem <b>${dia.length}</b> atendimento${dia.length>1?'s':''} hoje, das ${dia[0].hora} às ${fim}.`);
+    const prox=dia.find(a=>a.hora>=hm&&['agendado','confirmado'].includes(a.status));
+    if(prox){const c=cli(prox.cliente);L.push(`Próximo: <b>${prox.hora}</b> com ${esc(c?c.nome.split(' ')[0]:'cliente')}.`)}
+    else L.push('Não há mais atendimentos para hoje. Bom descanso! 💜');
+  }else{
+    const prox=db.ags.filter(a=>a.data>hoje&&['agendado','confirmado'].includes(a.status)).sort((a,b)=>(a.data+a.hora).localeCompare(b.data+b.hora))[0];
+    L.push('Você não tem atendimentos hoje.'+(prox?` O próximo é ${quando(prox.data)} às ${prox.hora}.`:' Que tal aproveitar para divulgar seus horários?'));
+  }
+  const pe=pendentes().length;if(pe)L.push(`🔔 <span class="tap" id="oi_l">${pe} lembrete${pe>1?'s':''} para enviar</span>`);
+  const sp=db.ags.filter(a=>a.status==='atendido'&&!a.pago);
+  if(sp.length)L.push(`💰 <span class="tap" id="oi_p">${sp.length} atendimento${sp.length>1?'s':''} sem pagamento registrado (${brl(sp.reduce((t,a)=>t+a.preco,0))})</span>`);
+  if(trabalha(hoje)){const f=freeSlots(hoje,Math.min(...db.servicos.map(x=>x.dur)),null).length;if(f)L.push(`✨ ${f} horário${f>1?'s':''} vago${f>1?'s':''} hoje.`)}
+  if(!nome)L.push('<span class="tap" id="oi_n">Toque aqui para cadastrar seu nome</span> e personalizar as mensagens.');
+  return `<div class="hi"><h2>${sau}</h2>${L.map(x=>`<p>${x}</p>`).join('')}</div>`}
+function ligarOi(){const l=$('#oi_l'),p=$('#oi_p'),n=$('#oi_n');
+  l&&(l.onclick=fLembretes);p&&(p.onclick=()=>{tab='resumo';render();scrollTo(0,0)});n&&(n.onclick=()=>boasVindas(true))}
+function boasVindas(forcar){const p=db.cfg.perfil;if(locked||(!forcar&&(p.nome||p.pulou)))return;
+  open_(`<h2>Boas-vindas! 💜</h2><div class="hint" style="margin:-6px 0 10px">Vou te ajudar a organizar seus atendimentos. Como posso te chamar?</div>
+  <label>Seu nome</label><input id="w_n" maxlength="60" autocomplete="given-name" value="${esc(p.nome)}"><label>Nome do negócio (opcional)</label><input id="w_b" maxlength="80" value="${esc(p.negocio)}">
+  <div class="hint">Seu nome aparece nas mensagens para as clientes (“Oi, Maria! Aqui é ${esc(p.nome||'você')}…”) e nos relatórios. Fica só neste aparelho.</div>
+  <div class="actions"><button class="btn" id="w_s">Salvar</button><button class="btn sec" id="w_x">Agora não</button></div>`);
+  $('#w_s').onclick=()=>{const n=$('#w_n').value.trim();if(!n)return say('Digite seu nome ou toque em “Agora não”.');
+    db.cfg.perfil={nome:n,negocio:$('#w_b').value.trim(),pulou:false};save();close_();render()};
+  $('#w_x').onclick=()=>{db.cfg.perfil.pulou=true;save();close_();render()}}
+
+/* ---------- PIN: bloqueio, criptografia e apagar tudo ---------- */
+function lerTent(){try{return JSON.parse(localStorage.getItem(TK)||'{}')}catch(e){return{}}}
+function esperaSeg(){const t=lerTent();return t.ate&&t.ate>Date.now()?Math.ceil((t.ate-Date.now())/1000):0}
+function registrarFalha(){const t=lerTent();t.n=(t.n||0)+1;const w=t.n>=8?300:t.n>=5?30:t.n>=3?5:0;t.ate=w?Date.now()+w*1000:0;try{localStorage.setItem(TK,JSON.stringify(t))}catch(e){}}
+function erroLock(m){const e=$('#lk_e');e.textContent=m;e.style.display=m?'block':'none'}
+function mostrarLock(){const p=$('#lk_p');p.value='';p.setAttribute('inputmode',envMeta&&envMeta.num?'numeric':'text');erroLock('');
+  $('#lock').style.display='flex';setTimeout(()=>p.focus(),60)}
+async function tentarAbrir(){
+  const w=esperaSeg();if(w>0)return erroLock(`Muitas tentativas. Aguarde ${w} s e tente de novo.`);
+  const pin=$('#lk_p').value;if(!pin)return;
+  const b=$('#lk_go');b.disabled=true;b.textContent='Abrindo…';
+  const r=await abrir(lerEnvelope()||envMeta,pin);
+  b.disabled=false;b.textContent='Abrir';
+  if(!r){registrarFalha();$('#lk_p').value='';return erroLock(esperaSeg()?`PIN incorreto. Aguarde ${esperaSeg()} s.`:'PIN incorreto.')}
+  try{localStorage.removeItem(TK)}catch(e){}
+  cryptoKey=r.key;envMeta=lerEnvelope()||envMeta;db=sanitize(r.data)||vazio();locked=false;
+  $('#lock').style.display='none';$('#lk_p').value='';tab='agenda';render();boasVindas()}
+async function lock(){
+  if(!cryptoKey||locked)return;await saveChain;if(!cryptoKey||locked)return;
+  envMeta=lerEnvelope()||envMeta;locked=true;cryptoKey=null;db=vazio();
+  close_();document.querySelectorAll('body > .modal:not(#modal)').forEach(e=>e.remove());
+  $('#sheet').innerHTML='';$('#main').innerHTML='';$('#capa').style.display='none';mostrarLock()}
+function apagarTudo(){
+  try{localStorage.removeItem(KEY);localStorage.removeItem(TK)}catch(e){}
+  cryptoKey=null;envMeta=null;locked=false;db=vazio();
+  $('#lock').style.display='none';$('#capa').style.display='none';close_();tab='agenda';mode='dia';day=today();render();boasVindas()}
+$('#lk_go').onclick=tentarAbrir;
+$('#lk_p').onkeydown=e=>{if(e.key==='Enter')tentarAbrir()};
+$('#lk_f').onclick=()=>ask('Sem o PIN não há como recuperar os dados deste aparelho. Você pode apagar tudo e começar do zero (depois, restaure um backup, se tiver). Apagar tudo?',apagarTudo);
+let ocultoEm=0;
+document.addEventListener('visibilitychange',()=>{
+  if(!cryptoKey||locked)return;
+  if(document.hidden){ocultoEm=Date.now();$('#capa').style.display='flex';if(db.cfg.trava===0)lock()}
+  else{$('#capa').style.display='none';if(db.cfg.trava>0&&Date.now()-ocultoEm>=db.cfg.trava*60000)lock()}});
+
+function fPinCriar(){
+  if(!subtle)return say('Este navegador não oferece criptografia. Abra o app pelo endereço https.');
+  open_(`<h2>🔒 Criar PIN</h2><div class="hint" style="margin:-6px 0 10px">O PIN protege e <b>criptografa</b> os dados neste aparelho. Use pelo menos 4 números (6 é mais seguro).</div>
+  <label>Novo PIN</label><input id="p_a" type="password" inputmode="numeric" autocomplete="new-password" maxlength="32">
+  <label>Repita o PIN</label><input id="p_b" type="password" inputmode="numeric" autocomplete="new-password" maxlength="32">
+  <div class="chips"><button type="button" class="chip" id="p_t">Usar senha com letras</button><button type="button" class="chip" id="p_ok">Entendi: sem o PIN, só recupero pelo backup</button></div>
+  <div id="err"></div><div class="actions"><button class="btn" id="p_s">Ativar PIN</button><button class="btn sec" id="p_x">Cancelar</button></div>`);
+  $('#p_x').onclick=close_;
+  $('#p_t').onclick=e=>{const on=e.target.classList.toggle('on');['#p_a','#p_b'].forEach(i=>$(i).setAttribute('inputmode',on?'text':'numeric'))};
+  $('#p_ok').onclick=e=>e.target.classList.toggle('on');
+  $('#p_s').onclick=async()=>{const a=$('#p_a').value,b=$('#p_b').value,er=m=>$('#err').innerHTML=`<div class="err">${m}</div>`;
+    if(a.length<4)return er('Use pelo menos 4 caracteres.');if(a!==b)return er('Os dois PINs não são iguais.');
+    if(!$('#p_ok').classList.contains('on'))return er('Marque que entendeu o aviso sobre o PIN esquecido.');
+    const bt=$('#p_s');bt.disabled=true;bt.textContent='Ativando…';
+    try{await definirPin(a)}catch(e){bt.disabled=false;bt.textContent='Ativar PIN';return er('Não consegui ativar o PIN neste navegador.')}
+    close_();render();say('PIN ativado! Seus dados agora ficam criptografados. Faça um backup para guardar uma cópia segura.')}}
+function fPinAcao(tipo){
+  open_(`<h2>${tipo==='trocar'?'Trocar PIN':'Remover PIN'}</h2><label>PIN atual</label><input id="p_o" type="password" autocomplete="off" maxlength="32">
+  ${tipo==='trocar'?'<label>Novo PIN</label><input id="p_a" type="password" autocomplete="new-password" maxlength="32"><label>Repita o novo PIN</label><input id="p_b" type="password" autocomplete="new-password" maxlength="32">':'<div class="hint">Sem PIN, os dados voltam a ficar sem criptografia neste aparelho.</div>'}
+  <div id="err"></div><div class="actions"><button class="btn" id="p_s">Confirmar</button><button class="btn sec" id="p_x">Cancelar</button></div>`);
+  $('#p_x').onclick=close_;
+  $('#p_s').onclick=async()=>{const er=m=>$('#err').innerHTML=`<div class="err">${m}</div>`;
+    if(esperaSeg()>0)return er(`Aguarde ${esperaSeg()} s.`);
+    await saveChain;const ok=await abrir(lerEnvelope(),$('#p_o').value);
+    if(!ok){registrarFalha();return er('PIN atual incorreto.')}
+    try{localStorage.removeItem(TK)}catch(e){}
+    if(tipo==='trocar'){const a=$('#p_a').value;if(a.length<4)return er('Use pelo menos 4 caracteres.');if(a!==$('#p_b').value)return er('Os dois PINs não são iguais.');
+      await definirPin(a);close_();render();say('PIN trocado.')}
+    else{await saveChain;cryptoKey=null;envMeta=null;persist(JSON.stringify(db));close_();render();say('PIN removido.')}}}
+
+/* ---------- BACKUP EM BLOCO DE NOTAS ---------- */
+async function empacotar(){
+  const bytes=new TextEncoder().encode(JSON.stringify(db));let tag='MA1',out=bytes;
+  if(typeof CompressionStream!=='undefined'){try{out=new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());tag='MA2'}catch(e){out=bytes;tag='MA1'}}
+  const d=new Date();
+  return `MINHA AGENDA - BACKUP\nGerado em ${d.toLocaleDateString('pt-BR')} às ${d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}\n${db.clientes.length} cliente${db.clientes.length===1?'':'s'} · ${db.ags.length} atendimento${db.ags.length===1?'':'s'}\nGuarde esta nota. Para restaurar: Resumo > Importar > cole tudo.\n\n[[INICIO]]\n${tag}:${b64(out).replace(/(.{64})/g,'$1\n')}\n[[FIM]]`}
+async function desempacotar(txt){
+  const t=String(txt).trim();if(!t)throw new Error('vazio');
+  if(t[0]==='{')return JSON.parse(t);
+  const m=t.match(/(MA[12]):([\s\S]*?)(\[\[FIM\]\]|$)/);if(!m)throw new Error('formato');
+  let u=unb64(m[2].replace(/[^A-Za-z0-9+/=]/g,''));
+  if(m[1]==='MA2'){if(typeof DecompressionStream==='undefined')throw new Error('compressao');
+    u=new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())}
+  return JSON.parse(new TextDecoder().decode(u))}
+async function fBackupExportar(){
+  const texto=await empacotar();
+  open_(`<h2>Backup em Notas</h2><div class="hint" style="margin:-6px 0 10px"><b>1.</b> Toque em ${navigator.share?'“Enviar para Notas” e escolha o app Notas':'“Copiar”'}.<br><b>2.</b> No app Notas, ${navigator.share?'salve':'cole e salve'} com o título “Backup Agenda”.<br><b>3.</b> Trave a nota com cadeado: ela tem os dados das clientes.</div>
+  <textarea id="bk" rows="7" readonly style="font-size:12px">${esc(texto)}</textarea>
+  <div class="actions">${navigator.share?'<button class="btn" id="bk_n">Enviar para Notas</button>':''}<button class="btn ${navigator.share?'sec':''}" id="bk_c">Copiar</button><button class="btn sec" id="bk_x">Fechar</button></div>
+  <div class="hint">Este backup não é protegido pelo PIN. Quem abrir a nota consegue ler tudo.</div>`);
+  $('#bk_x').onclick=close_;
+  const n=$('#bk_n');n&&(n.onclick=()=>navigator.share({title:'Backup Agenda',text:texto}).catch(()=>{}));
+  $('#bk_c').onclick=async()=>{const t=$('#bk');t.select();try{await navigator.clipboard.writeText(t.value);say('Copiado! Agora cole no app Notas.')}catch(e){say('Não consegui copiar automaticamente. O texto está selecionado: use Copiar do celular.')}}}
+function fBackupImportar(){
+  open_(`<h2>Importar backup</h2><div class="hint" style="margin:-6px 0 10px">Abra a nota “Backup Agenda” no app Notas, copie <b>todo</b> o texto e cole aqui. Isso substitui os dados atuais.</div>
+  <textarea id="bk" rows="7" style="font-size:12px" placeholder="Cole o backup aqui"></textarea>
+  <div class="actions"><button class="btn sec" id="bk_p">Colar</button><button class="btn" id="bk_r">Restaurar</button><button class="btn sec" id="bk_x">Fechar</button></div>`);
+  $('#bk_x').onclick=close_;
+  $('#bk_p').onclick=async()=>{try{$('#bk').value=await navigator.clipboard.readText()}catch(e){say('Não consegui colar automaticamente. Toque e segure no campo e escolha Colar.')}};
+  $('#bk_r').onclick=async()=>{let j;
+    try{j=sanitize(await desempacotar($('#bk').value));if(!j)throw 0}catch(e){return say(e&&e.message==='compressao'?'Este navegador não abre esse tipo de backup. Gere o backup de novo neste aparelho ou atualize o navegador.':'Backup inválido. Copie o texto inteiro da nota, do começo ao fim.')}
+    ask(`Backup com ${j.clientes.length} cliente${j.clientes.length===1?'':'s'} e ${j.ags.length} atendimento${j.ags.length===1?'':'s'}. Substituir todos os dados atuais?`,()=>{db=j;save();close_();render()})}}
+
 /* ---------- RESUMO ---------- */
 function vResumo(){
   $('#ttl').textContent='Resumo';$('#sub').textContent='';
@@ -414,30 +592,285 @@ function vResumo(){
   const mx=Math.max(1,...Object.values(por));
   const aberto=db.ags.filter(a=>a.status==='atendido'&&!a.pago).sort((a,b)=>b.data.localeCompare(a.data)).slice(0,6);
   const prox=db.ags.filter(a=>a.data>=h&&['agendado','confirmado'].includes(a.status)).sort((a,b)=>(a.data+a.hora).localeCompare(b.data+b.hora)).slice(0,5);
-  const dias=['D','S','T','Q','Q','S','S'];
+  const dias=['D','S','T','Q','Q','S','S'],pf=db.cfg.perfil;
   $('#main').innerHTML=`<h3>Hoje</h3><div class="stats"><div class="stat"><b>${d.n}</b><span>atendimentos</span></div><div class="stat"><b>${brl(d.rec)}</b><span>recebido</span></div></div>
   <h3>Este mês</h3><div class="stats"><div class="stat"><b>${m.n}</b><span>atendimentos</span></div><div class="stat"><b>${brl(m.rec)}</b><span>recebido</span></div><div class="stat"><b>${brl(m.arec)}</b><span>a receber (atendidos)</span></div><div class="stat"><b>${m.falt}</b><span>faltas</span></div></div>
   <h3>Recebido por forma de pagamento</h3><div class="card">${Object.keys(por).length?Object.entries(por).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div style="margin-bottom:10px"><div class="li"><span>${esc(k)}</span><b>${brl(v)}</b></div><div class="bar"><div style="width:${v/mx*100}%"></div></div></div>`).join(''):'<div class="hint" style="margin:0">Nenhum pagamento registrado neste mês. Marque “Pago” no atendimento.</div>'}</div>
   ${aberto.length?'<h3>Atendidos sem pagamento</h3>'+aberto.map(a=>`<div class="card li" data-ag="${a.id}"><div><div class="n">${esc((cli(a.cliente)||{}).nome||'')}</div><div class="s">${fbr(a.data)} · ${a.hora}</div></div><b style="color:var(--pd)">${brl(a.preco)}</b></div>`).join(''):''}
   <h3>Próximos</h3>${prox.length?prox.map(a=>`<div class="card li" data-ag="${a.id}"><div><div class="n">${esc((cli(a.cliente)||{}).nome||'')}</div><div class="s">${fbr(a.data)} às ${a.hora}</div></div><span class="badge b-${a.status}">${a.status}</span></div>`).join(''):'<div class="empty">Nada marcado.</div>'}
+  <h3>Relatório</h3><div class="card li"><div><div class="n">📄 Relatório financeiro em PDF</div><div class="s">Escolha o período e compartilhe</div></div><button class="btn sm" id="r_open">Gerar</button></div>
+  <h3>Meu cadastro</h3><div class="card"><label style="margin-top:0">Seu nome</label><input id="u_n" maxlength="60" value="${esc(pf.nome)}"><label>Nome do negócio (opcional)</label><input id="u_b" maxlength="80" value="${esc(pf.negocio)}"><div class="hint">Aparece na saudação, nas mensagens para as clientes e nos relatórios.</div><div class="actions"><button class="btn sm" id="u_s">Salvar</button></div></div>
   <h3>Configurações</h3><div class="card">
   <div class="row2"><div><label style="margin-top:0">Início do expediente</label><input type="time" id="g_i" value="${db.cfg.ini}"></div><div><label style="margin-top:0">Fim</label><input type="time" id="g_f" value="${db.cfg.fim}"></div></div>
   <label>Dias que você atende</label><div class="wk" id="g_d">${dias.map((x,i)=>`<button type="button" class="chip ${db.cfg.dias.includes(i)?'on':''}" data-i="${i}">${['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][i]}</button>`).join('')}</div>
   <label>Intervalo entre horários</label><select id="g_p">${[15,30,45,60].map(v=>`<option value="${v}" ${db.cfg.passo==v?'selected':''}>${v} minutos</option>`).join('')}</select>
   <label>Avisar para lembrar clientes</label><select id="g_a"><option value="0" ${db.cfg.antec==0?'selected':''}>No mesmo dia</option><option value="1" ${db.cfg.antec==1?'selected':''}>1 dia antes</option><option value="2" ${db.cfg.antec==2?'selected':''}>2 dias antes</option></select>
-  <label>Mensagem do lembrete ({nome} {atendimento} {cliente} {quando} {data} {hora} {servico})</label><textarea id="g_m" rows="3">${esc(db.cfg.msg)}</textarea><div class="actions"><button class="btn sm" id="g_s">Salvar</button></div></div>
-  <h3>Backup</h3><div class="card"><div class="hint" style="margin:0 0 10px">Os dados ficam só neste aparelho e neste navegador. Faça backup de vez em quando.</div><div class="actions" style="margin:0"><button class="btn sec sm" id="b_e">Exportar</button><button class="btn sec sm" id="b_i">Importar</button></div></div>`;
+  <label>Mensagem do lembrete ({nome} {eu} {atendimento} {cliente} {quando} {data} {hora} {servico})</label><textarea id="g_m" rows="3">${esc(db.cfg.msg)}</textarea><div class="actions"><button class="btn sm" id="g_s">Salvar</button></div></div>
+  <h3>Segurança</h3><div class="card">${cryptoKey?`<div class="n">🔒 PIN ativo</div><div class="hint" style="margin-top:2px">Os dados deste aparelho estão criptografados.</div>
+    <div class="actions"><button class="btn sec sm" id="s_t">Trocar PIN</button><button class="btn sec sm" id="s_r">Remover PIN</button><button class="btn sm" id="s_b">Bloquear agora</button></div>
+    <label>Bloquear automaticamente</label><select id="s_a">${[[0,'Ao sair do app'],[1,'Depois de 1 minuto fora do app'],[5,'Depois de 5 minutos fora do app'],[15,'Depois de 15 minutos fora do app']].map(([v,t])=>`<option value="${v}" ${db.cfg.trava===v?'selected':''}>${t}</option>`).join('')}</select>`
+   :`<div class="n">🔓 Sem PIN</div><div class="hint" style="margin-top:2px">Quem abrir o app neste celular vê a agenda inteira. Crie um PIN para proteger e criptografar os dados.</div><div class="actions"><button class="btn sm" id="s_c">Criar PIN</button></div>`}
+    <div class="actions"><button class="btn red sm" id="s_z">Apagar todos os dados</button></div></div>
+  <h3>Backup</h3><div class="card"><div class="hint" style="margin:0 0 10px">Os dados ficam só neste aparelho e neste navegador. Guarde um backup no app Notas de vez em quando.</div><div class="actions" style="margin:0"><button class="btn sec sm" id="b_e">Exportar para Notas</button><button class="btn sec sm" id="b_i">Importar</button></div></div>`;
   document.querySelectorAll('[data-ag]').forEach(e=>e.onclick=()=>fAg(e.dataset.ag));
   document.querySelectorAll('#g_d .chip').forEach(c=>c.onclick=()=>c.classList.toggle('on'));
-  $('#g_s').onclick=()=>{db.cfg={ini:$('#g_i').value||'08:00',fim:$('#g_f').value||'18:00',passo:+$('#g_p').value,antec:+$('#g_a').value,msg:$('#g_m').value||DEF_MSG,dias:[...document.querySelectorAll('#g_d .chip.on')].map(c=>+c.dataset.i)};save();render();say('Salvo!')};
-  $('#b_e').onclick=()=>{open_(`<h2>Backup</h2><div class="hint">Copie o texto abaixo e guarde (nas suas notas, e-mail ou WhatsApp). Para restaurar, cole em Importar.</div><textarea id="bk" rows="8" readonly style="margin-top:10px;font-size:12px">${esc(JSON.stringify(db))}</textarea><div class="actions"><button class="btn" id="bk_c">Copiar</button><button class="btn sec" id="bk_x">Fechar</button></div>`);
-    $('#bk_x').onclick=close_;$('#bk_c').onclick=async()=>{const t=$('#bk');t.select();try{await navigator.clipboard.writeText(t.value);say('Copiado!')}catch(e){say('Não consegui copiar automaticamente. O texto está selecionado: use Copiar do celular.')}}};
-  $('#b_i').onclick=()=>{open_(`<h2>Importar backup</h2><div class="hint">Cole aqui o texto do backup. Isso substitui os dados atuais.</div><textarea id="bk" rows="8" style="margin-top:10px;font-size:12px" placeholder="Cole o backup"></textarea><div class="actions"><button class="btn" id="bk_r">Restaurar</button><button class="btn sec" id="bk_x">Fechar</button></div>`);
-    $('#bk_x').onclick=close_;
-    $('#bk_r').onclick=()=>{let j;try{j=sanitize(JSON.parse($('#bk').value));if(!j)throw 0}catch(e){return say('Backup inválido.')}
-      ask('Substituir todos os dados atuais pelo backup?',()=>{db=j;save();close_();render()})}};
+  $('#r_open').onclick=fRelatorio;
+  $('#u_s').onclick=()=>{db.cfg.perfil={nome:$('#u_n').value.trim(),negocio:$('#u_b').value.trim(),pulou:db.cfg.perfil.pulou};save();render();say('Cadastro salvo!')};
+  $('#g_s').onclick=()=>{Object.assign(db.cfg,{ini:$('#g_i').value||'08:00',fim:$('#g_f').value||'18:00',passo:+$('#g_p').value,antec:+$('#g_a').value,msg:$('#g_m').value||DEF_MSG,dias:[...document.querySelectorAll('#g_d .chip.on')].map(c=>+c.dataset.i)});save();render();say('Salvo!')};
+  const bind=(i,f)=>{const e=$(i);e&&(e.onclick=f)};
+  bind('#s_c',fPinCriar);bind('#s_t',()=>fPinAcao('trocar'));bind('#s_r',()=>fPinAcao('remover'));bind('#s_b',lock);
+  const sa=$('#s_a');sa&&(sa.onchange=e=>{db.cfg.trava=+e.target.value;save()});
+  $('#s_z').onclick=()=>ask('Apagar TODOS os dados deste aparelho? Clientes, atendimentos e configurações serão perdidos e não dá para desfazer. Faça um backup antes, se quiser guardar.',()=>ask('Última confirmação: apagar tudo mesmo?',apagarTudo));
+  $('#b_e').onclick=fBackupExportar;$('#b_i').onclick=fBackupImportar;
 }
-render();
+/* ---------- RELATÓRIO FINANCEIRO EM PDF (gerador próprio, sem bibliotecas) ---------- */
+const HW='278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584'.split(' ').map(Number),HWB='278 333 474 556 556 889 722 238 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 333 333 584 584 584 611 975 722 722 722 722 667 611 778 722 278 556 722 611 833 722 778 667 778 722 667 611 722 667 944 667 667 611 333 278 333 584 556 333 556 611 556 611 556 333 611 611 278 278 556 278 889 611 611 611 611 389 556 333 611 556 778 556 556 500 389 280 389 584'.split(' ').map(Number);
+const WIN={'€':128,'‚':130,'ƒ':131,'„':132,'…':133,'†':134,'‡':135,'ˆ':136,'‰':137,'Š':138,'‹':139,'Œ':140,'Ž':142,'‘':145,'’':146,'“':147,'”':148,'•':149,'–':150,'—':151,'˜':152,'™':153,'š':154,'›':155,'œ':156,'ž':158,'Ÿ':159};
+const codeOf=ch=>{const c=ch.codePointAt(0);return(c<256&&!(c>=128&&c<160))?c:(WIN[ch]||63)};
+function cw(ch,bold){const t=bold?HWB:HW,c=ch.codePointAt(0);
+  if(c>=32&&c<=126)return t[c-32];
+  if(c===160||ch==='·')return 278;if(ch==='•')return 350;if(ch==='—'||ch==='…')return 1000;if(ch==='–')return 556;
+  const b=ch.normalize('NFD').codePointAt(0);return(b>=32&&b<=126)?t[b-32]:556}
+const tw=(t,size,bold)=>Array.from(String(t)).reduce((a,ch)=>a+cw(ch,bold),0)*size/1000;
+function fitT(t,size,bold,maxW){t=String(t).replace(/\s+/g,' ');if(tw(t,size,bold)<=maxW)return t;while(t.length>1&&tw(t+'…',size,bold)>maxW)t=t.slice(0,-1);return t.trimEnd()+'…'}
+const pdfEnc=t=>Array.from(String(t).replace(/\s+/g,' ')).map(ch=>String.fromCharCode(codeOf(ch))).join('').replace(/([\\()])/g,'\\$1');
+const f2=n=>(+n).toFixed(2);
+class Pdf{
+  constructor(){this.W=595.28;this.H=841.89;this.pages=[];this.o=null}
+  add(){this.o=[];this.pages.push(this.o)}
+  _c(h){h=h.replace('#','');return[0,2,4].map(i=>(parseInt(h.substr(i,2),16)/255).toFixed(3)).join(' ')}
+  rect(x,y,w,h,{fill,stroke,r=0,lw=0.6}={}){
+    const Y=this.H-y-h;let s='q ';if(fill)s+=this._c(fill)+' rg ';if(stroke)s+=this._c(stroke)+' RG '+lw+' w ';
+    if(r>0){r=Math.min(r,w/2,h/2);const k=r*0.5523,X=x;
+      s+=`${f2(X+r)} ${f2(Y)} m ${f2(X+w-r)} ${f2(Y)} l ${f2(X+w-r+k)} ${f2(Y)} ${f2(X+w)} ${f2(Y+r-k)} ${f2(X+w)} ${f2(Y+r)} c ${f2(X+w)} ${f2(Y+h-r)} l ${f2(X+w)} ${f2(Y+h-r+k)} ${f2(X+w-r+k)} ${f2(Y+h)} ${f2(X+w-r)} ${f2(Y+h)} c ${f2(X+r)} ${f2(Y+h)} l ${f2(X+r-k)} ${f2(Y+h)} ${f2(X)} ${f2(Y+h-r+k)} ${f2(X)} ${f2(Y+h-r)} c ${f2(X)} ${f2(Y+r)} l ${f2(X)} ${f2(Y+r-k)} ${f2(X+r-k)} ${f2(Y)} ${f2(X+r)} ${f2(Y)} c h `}
+    else s+=`${f2(x)} ${f2(Y)} ${f2(w)} ${f2(h)} re `;
+    s+=fill&&stroke?'B':fill?'f':'S';this.o.push(s+' Q')}
+  line(x1,y1,x2,y2,c='#e5e7eb',lw=0.6){this.o.push(`q ${this._c(c)} RG ${lw} w ${f2(x1)} ${f2(this.H-y1)} m ${f2(x2)} ${f2(this.H-y2)} l S Q`)}
+  text(t,x,y,{size=10,bold=false,color='#2e2447',align='l'}={}){
+    const w=tw(t,size,bold);let X=x;if(align==='r')X=x-w;else if(align==='c')X=x-w/2;
+    this.o.push(`q ${this._c(color)} rg BT /${bold?'F2':'F1'} ${size} Tf ${f2(X)} ${f2(this.H-y)} Td (${pdfEnc(t)}) Tj ET Q`)}
+  build(titulo){
+    const n=this.pages.length,objs=[],info=5+2*n;
+    objs[1]='<< /Type /Catalog /Pages 2 0 R >>';
+    objs[2]=`<< /Type /Pages /Kids [${this.pages.map((_,i)=>(5+2*i)+' 0 R').join(' ')}] /Count ${n} >>`;
+    objs[3]='<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+    objs[4]='<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
+    this.pages.forEach((ops,i)=>{const c=ops.join('\n');
+      objs[5+2*i]=`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${f2(this.W)} ${f2(this.H)}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${6+2*i} 0 R >>`;
+      objs[6+2*i]=`<< /Length ${c.length} >>\nstream\n${c}\nendstream`});
+    objs[info]=`<< /Title (${pdfEnc(titulo)}) /Creator (Minha Agenda) /Producer (Minha Agenda) >>`;
+    let out='%PDF-1.4\n%\xE2\xE3\xCF\xD3\n';const off=[];
+    for(let i=1;i<=info;i++){off[i]=out.length;out+=`${i} 0 obj\n${objs[i]}\nendobj\n`}
+    const x=out.length;
+    out+=`xref\n0 ${info+1}\n0000000000 65535 f \n`+off.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<< /Size ${info+1} /Root 1 0 R /Info ${info} 0 R >>\nstartxref\n${x}\n%%EOF\n`;
+    const u=new Uint8Array(out.length);for(let i=0;i<out.length;i++)u[i]=out.charCodeAt(i)&255;return u}
+}
+
+const diasEntre=(a,b)=>Math.round((pd(b)-pd(a))/864e5)+1;
+const somaP=l=>l.reduce((t,a)=>t+a.preco,0);
+const ultimoDia=m=>iso(new Date(+m.slice(0,4),+m.slice(5,7),0));
+function serieRel(de,ate,F){
+  const n=diasEntre(de,ate);let b=[],gran='dia';
+  if(n<=31){for(let i=0;i<n;i++){const d=addD(de,i);b.push({ini:d,fim:d,lab:fbr(d).slice(0,5),rec:0,ar:0})}}
+  else if(n<=100){gran='semana';for(let i=0;i<n;i+=7){const ini=addD(de,i);b.push({ini,fim:addD(de,Math.min(i+6,n-1)),lab:fbr(ini).slice(0,5),rec:0,ar:0})}}
+  else{gran='mês';let m=de.slice(0,7);const ult=ate.slice(0,7);
+    while(m<=ult){b.push({ini:m+'-01',fim:m+'-31',lab:pd(m+'-01').toLocaleDateString('pt-BR',{month:'short',year:'2-digit'}).replace(/\./g,'').replace(' de ','/'),rec:0,ar:0});
+      m=iso(new Date(+m.slice(0,4),+m.slice(5,7),1)).slice(0,7)}}
+  F.forEach(a=>{const x=b.find(y=>a.data>=y.ini&&a.data<=y.fim);if(x){if(a.pago)x.rec+=a.preco;else x.ar+=a.preco}});
+  return{b,gran}}
+function calcRel(de,ate){
+  const L=db.ags.filter(a=>a.data>=de&&a.data<=ate).sort((a,b)=>(a.data+a.hora).localeCompare(b.data+b.hora));
+  const fat=a=>a.status!=='cancelado'&&(a.pago||a.status==='atendido');
+  const F=L.filter(fat),R={de,ate,L,F,n:diasEntre(de,ate)};
+  R.atend=L.filter(a=>a.status==='atendido').length;R.faltas=L.filter(a=>a.status==='faltou').length;R.canc=L.filter(a=>a.status==='cancelado').length;
+  R.agend=L.filter(a=>a.status==='agendado').length;R.conf=L.filter(a=>a.status==='confirmado').length;
+  R.pagos=F.filter(a=>a.pago);R.aberto=F.filter(a=>!a.pago);
+  R.recebido=somaP(R.pagos);R.areceber=somaP(R.aberto);R.faturado=R.recebido+R.areceber;
+  R.ticket=F.length?R.faturado/F.length:0;
+  R.previsto=somaP(L.filter(a=>['agendado','confirmado'].includes(a.status)&&!a.pago));
+  R.comp=(R.atend+R.faltas)?R.atend/(R.atend+R.faltas):null;
+  R.ant=somaP(db.ags.filter(a=>a.data>=addD(de,-R.n)&&a.data<=addD(de,-1)&&fat(a)&&true));
+  const grupo=(arr,kf)=>{const m=new Map();arr.forEach(a=>{const k=kf(a),g=m.get(k)||{k,n:0,v:0};g.n++;g.v+=a.preco;m.set(k,g)});return[...m.values()].sort((x,y)=>y.v-x.v||y.n-x.n)};
+  R.porPag=grupo(R.pagos,a=>a.pagto||'Não informado');
+  R.porServ=grupo(F,a=>(srv(a.servico)||{}).nome||'(serviço removido)');
+  R.porCli=grupo(F,a=>(cli(a.cliente)||{}).nome||'(cliente removido)');
+  R.porDia=grupo(F,a=>a.data);
+  R.sem=new Array(7).fill(0);F.forEach(a=>R.sem[pd(a.data).getDay()]++);
+  R.serie=serieRel(de,ate,F);
+  return R}
+
+function montarRelatorio(op){
+  const R=calcRel(op.de,op.ate),P=new Pdf(),W=P.W,H=P.H,M=40,CW=W-2*M;
+  const pf=db.cfg.perfil,quem=pf.nome?(pf.negocio?pf.nome+' · '+pf.negocio:pf.nome):(pf.negocio||'');
+  const C={roxo:'#5b21b6',roxoM:'#7c3aed',claro:'#c4b5fd',fundo:'#f5f3ff',borda:'#e4dcfb',txt:'#2e2447',mu:'#6b6485',verde:'#15803d',verm:'#b91c1c',amb:'#b45309'};
+  const per=`${fbr(R.de)} a ${fbr(R.ate)}`,agora=new Date().toLocaleDateString('pt-BR')+' às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  const pc=v=>(v*100).toFixed(1).replace('.',',')+'%';
+  const pgc=x=>x==='Cartão de crédito'?'Crédito':x==='Cartão de débito'?'Débito':x;
+  const nomeDia=['domingo','segunda-feira','terça-feira','quarta-feira','quinta-feira','sexta-feira','sábado'];
+  let y=0;
+  const novaPag=()=>{P.add();P.rect(0,0,W,34,{fill:C.roxo});P.text('Relatório financeiro',M,22,{size:10,bold:true,color:'#ffffff'});P.text(per,W-M,22,{size:9,color:'#ddd6fe',align:'r'});y=58};
+  const garantir=h=>{if(y+h>H-52)novaPag()};
+  const altTab=(n,tot,rh=17)=>20+n*rh+(tot?rh+14:0);
+  const secao=(t,h=60)=>{garantir(28+Math.min(h,320));P.rect(M,y,3.5,15,{fill:C.roxoM,r:1.7});P.text(t,M+11,y+12,{size:12.5,bold:true,color:C.roxo});y+=28};
+  const aviso=t=>{garantir(24);P.text(t,M,y+10,{size:9.5,color:C.mu});y+=26};
+  const curto=v=>v>=1000?'R$ '+(v/1000).toLocaleString('pt-BR',{maximumFractionDigits:1})+' mil':'R$ '+Math.round(v).toLocaleString('pt-BR');
+
+  /* capa/cabeçalho */
+  P.add();P.rect(0,0,W,112,{fill:C.roxo});P.rect(0,112,W,4,{fill:'#a78bfa'});
+  P.text('Relatório financeiro',M,52,{size:26,bold:true,color:'#ffffff'});
+  P.text(`Período: ${per}  (${R.n} dia${R.n>1?'s':''})`,M,75,{size:11.5,color:'#ede9fe'});
+  if(quem)P.text(fitT(quem,11,true,CW*0.6),M,96,{size:11,bold:true,color:'#ffffff'});
+  P.text('Gerado em '+agora,W-M,96,{size:9,color:'#ddd6fe',align:'r'});
+  y=136;
+
+  /* indicadores */
+  let delta=['sem período anterior para comparar',C.mu];
+  if(R.ant>0){const d=(R.faturado-R.ant)/R.ant;delta=[(d>=0?'+':'-')+pc(Math.abs(d)).replace('.0%','%')+' vs período anterior',d>=0?C.verde:C.verm]}
+  else if(R.faturado===0)delta=['',C.mu];
+  const kp=[
+    ['Faturado',brl(R.faturado),delta[0],delta[1]],
+    ['Recebido',brl(R.recebido),`${R.pagos.length} atendimento${R.pagos.length===1?'':'s'} pago${R.pagos.length===1?'':'s'}`,C.mu],
+    ['A receber',brl(R.areceber),R.aberto.length?`${R.aberto.length} sem pagamento`:'tudo pago',R.aberto.length?C.amb:C.verde],
+    ['Atendimentos',String(R.atend),`de ${R.L.length-R.canc} marcados`,C.mu],
+    ['Ticket médio',brl(R.ticket),'por atendimento faturado',C.mu],
+    ['Comparecimento',R.comp===null?'—':pc(R.comp),`${R.faltas} falta${R.faltas===1?'':'s'} · ${R.canc} cancelado${R.canc===1?'':'s'}`,C.mu]];
+  const kw=(CW-20)/3,kh=64;
+  kp.forEach((k,i)=>{const x=M+(i%3)*(kw+10),yy=y+Math.floor(i/3)*(kh+10);
+    P.rect(x,yy,kw,kh,{fill:C.fundo,stroke:C.borda,r:9});P.rect(x,yy+12,3,kh-24,{fill:C.roxoM,r:1.5});
+    P.text(k[0].toUpperCase(),x+14,yy+17,{size:7.5,bold:true,color:C.mu});
+    P.text(fitT(k[1],17,true,kw-24),x+14,yy+39,{size:17,bold:true,color:C.roxo});
+    P.text(fitT(k[2],7.8,false,kw-24),x+14,yy+54,{size:7.8,color:k[3]})});
+  y+=2*kh+10+16;
+  P.text(`Situação dos atendimentos:  ${R.agend} agendado${R.agend===1?'':'s'}  ·  ${R.conf} confirmado${R.conf===1?'':'s'}  ·  ${R.atend} atendido${R.atend===1?'':'s'}  ·  ${R.faltas} falta${R.faltas===1?'':'s'}  ·  ${R.canc} cancelado${R.canc===1?'':'s'}`,M,y,{size:8.5,color:C.mu});y+=13;
+  if(R.previsto>0){P.text(`Previsto a receber de atendimentos ainda não realizados: ${brl(R.previsto)}`,M,y,{size:8.5,color:C.mu});y+=13}
+  y+=12;
+
+  /* gráfico */
+  secao(`Evolução do faturamento (por ${R.serie.gran})`,198);
+  const ser=R.serie.b,gh=176;garantir(gh+10);
+  P.rect(M,y,CW,gh,{fill:'#ffffff',stroke:C.borda,r:9});
+  const maxV=Math.max(0,...ser.map(b=>b.rec+b.ar));
+  if(maxV<=0)P.text('Sem movimentação financeira no período',M+CW/2,y+gh/2+3,{size:10,color:C.mu,align:'c'});
+  else{
+    const raw=maxV/4,p=Math.pow(10,Math.floor(Math.log10(raw))),mm=raw/p,step=([1,1.5,2,2.5,3,4,5,6,8,10].find(t=>t>=mm-1e-9)||10)*p,nT=Math.max(1,Math.ceil(maxV/step-1e-9)),top=nT*step;
+    const px=M+62,py=y+30,pw=CW-62-16,ph=gh-30-26;
+    P.rect(M+62,y+11,8,8,{fill:C.roxoM,r:2});P.text('Recebido',M+74,y+18.5,{size:8,color:C.mu});
+    P.rect(M+130,y+11,8,8,{fill:C.claro,r:2});P.text('A receber',M+142,y+18.5,{size:8,color:C.mu});
+    for(let i=0;i<=nT;i++){const yy=py+ph-ph*i/nT;P.line(px,yy,px+pw,yy,i?'#ece8f8':'#cfc7ec',0.5);P.text(curto(step*i),px-6,yy+2.8,{size:7.5,color:C.mu,align:'r'})}
+    const n=ser.length,slot=pw/n,bw=Math.min(30,slot*0.64),passo=Math.max(1,Math.ceil(n/Math.floor(pw/34)));
+    ser.forEach((b,i)=>{const cx=px+slot*i+slot/2,hr=ph*b.rec/top,ha=ph*b.ar/top;
+      if(b.rec>0)P.rect(cx-bw/2,py+ph-hr,bw,hr,{fill:C.roxoM,r:Math.min(2,hr/2)});
+      if(b.ar>0)P.rect(cx-bw/2,py+ph-hr-ha,bw,ha,{fill:C.claro,r:Math.min(2,ha/2)});
+      if(n<=12&&b.rec+b.ar>0)P.text(curto(b.rec+b.ar).replace('R$ ',''),cx,py+ph-hr-ha-3,{size:7,bold:true,color:C.roxo,align:'c'});
+      if(i%passo===0)P.text(b.lab,cx,py+ph+13,{size:7.5,color:C.mu,align:'c'})})}
+  y+=gh+22;
+
+  /* formas de pagamento */
+  secao('Recebido por forma de pagamento',R.porPag.length*22+8);
+  if(!R.porPag.length)aviso('Nenhum pagamento registrado no período.');
+  else{const tot=Math.max(1,R.recebido),mxv=Math.max(1,R.porPag[0].v);
+    R.porPag.forEach(g=>{garantir(24);P.text(fitT(g.k,9.5,false,118),M,y+10,{size:9.5});
+      P.rect(M+125,y+2,CW-125-170,10,{fill:'#ede9fe',r:5});P.rect(M+125,y+2,Math.max(6,(CW-125-170)*g.v/mxv),10,{fill:C.roxoM,r:5});
+      P.text(brl(g.v),W-M-62,y+10.5,{size:9.5,bold:true,align:'r'});P.text(pc(g.v/tot),W-M,y+10.5,{size:9,color:C.mu,align:'r'});y+=22});
+    y+=6}
+
+  /* tabela genérica com quebra de página */
+  const tabela=(cols,rows,{fs=8.8,rowH=17,total=null}={})=>{
+    const cab=()=>{P.rect(M,y,CW,20,{fill:C.roxoM,r:5});let x=M;cols.forEach(c=>{P.text(c.t,c.a==='r'?x+c.w-8:x+8,y+13.5,{size:8.3,bold:true,color:'#ffffff',align:c.a==='r'?'r':'l'});x+=c.w});y+=20};
+    garantir(20+rowH*2);cab();
+    rows.forEach((r,i)=>{const need=rowH+((total&&i===rows.length-1)?rowH+14:0);if(y+need>H-52){novaPag();cab()}
+      if(i%2===0)P.rect(M,y,CW,rowH,{fill:'#faf8ff'});
+      let x=M;cols.forEach((c,j)=>{const cell=r[j],obj=cell&&typeof cell==='object',txt=obj?cell.t:cell;
+        P.text(fitT(txt,fs,obj&&cell.b,c.w-14),c.a==='r'?x+c.w-8:x+8,y+rowH-5.5,{size:fs,bold:!!(obj&&cell.b),color:(obj&&cell.c)||C.txt,align:c.a==='r'?'r':'l'});x+=c.w});
+      P.line(M,y+rowH,M+CW,y+rowH,'#eee9fb',0.4);y+=rowH});
+    if(total){if(y+rowH+8>H-52)novaPag();P.rect(M,y+4,CW,rowH+3,{fill:C.fundo,stroke:C.borda,r:4});let x=M;
+      cols.forEach((c,j)=>{const t=total[j];if(t!==''&&t!=null)P.text(t,c.a==='r'?x+c.w-8:x+8,y+4+rowH-4,{size:fs,bold:true,color:C.roxo,align:c.a==='r'?'r':'l'});x+=c.w});y+=rowH+8}
+    y+=14};
+
+  /* serviços */
+  secao('Faturamento por serviço',altTab(R.porServ.length,true));
+  if(!R.porServ.length)aviso('Nenhum atendimento faturado no período.');
+  else tabela([{t:'Serviço',w:255},{t:'Atend.',w:70,a:'r'},{t:'Faturado',w:110,a:'r'},{t:'% do total',w:80,a:'r'}],
+    R.porServ.map(g=>[g.k,String(g.n),{t:brl(g.v),b:1},pc(R.faturado?g.v/R.faturado:0)]),{total:['Total',String(R.F.length),brl(R.faturado),R.faturado?'100%':'']});
+
+  /* destaques */
+  const dest=[];
+  if(R.porDia.length)dest.push(['Melhor dia',`${fbr(R.porDia[0].k)} · ${brl(R.porDia[0].v)}`]);
+  const mxs=Math.max(...R.sem);if(mxs>0)dest.push(['Dia da semana mais movimentado',`${nomeDia[R.sem.indexOf(mxs)]} · ${mxs} atendimento${mxs>1?'s':''}`]);
+  if(R.porServ.length){const g=[...R.porServ].sort((a,b)=>b.n-a.n)[0];dest.push(['Serviço mais realizado',`${g.k} · ${g.n} vez${g.n>1?'es':''}`])}
+  if(R.porPag.length){const g=[...R.porPag].sort((a,b)=>b.n-a.n)[0];dest.push(['Forma de pagamento mais usada',`${g.k} · ${g.n} pagamento${g.n>1?'s':''}`])}
+  if(R.porCli.length)dest.push(['Cliente com maior receita',`${R.porCli[0].k} · ${brl(R.porCli[0].v)}`]);
+  if(dest.length){secao('Destaques do período',dest.length*20+30);garantir(dest.length*20+16);
+    P.rect(M,y,CW,dest.length*20+12,{fill:C.fundo,stroke:C.borda,r:9});
+    dest.forEach((d,i)=>{P.text('•',M+14,y+22+i*20,{size:10,bold:true,color:C.roxoM});P.text(d[0]+':',M+26,y+22+i*20,{size:9.3,color:C.mu});
+      P.text(fitT(d[1],9.5,true,CW-26-tw(d[0]+':',9.3,false)-24),M+26+tw(d[0]+':',9.3,false)+6,y+22+i*20,{size:9.5,bold:true})});
+    y+=dest.length*20+30}
+
+  /* clientes */
+  if(op.clientes){secao('Ranking de clientes',altTab(Math.min(10,R.porCli.length),false));
+    if(!R.porCli.length)aviso('Nenhum atendimento faturado no período.');
+    else tabela([{t:'#',w:30},{t:'Cliente',w:230},{t:'Atend.',w:65,a:'r'},{t:'Faturado',w:100,a:'r'},{t:'Ticket médio',w:90,a:'r'}],
+      R.porCli.slice(0,10).map((g,i)=>[String(i+1),g.k,String(g.n),{t:brl(g.v),b:1},brl(g.v/g.n)]))}
+
+  /* pendências */
+  if(op.pendencias){secao('Pendências: atendidos sem pagamento',altTab(R.aberto.length,true));
+    if(!R.aberto.length)aviso('Nenhuma pendência. Todos os atendimentos realizados estão pagos.');
+    else tabela([{t:'Data',w:72},{t:'Cliente',w:180},{t:'Serviço',w:163},{t:'Valor',w:100,a:'r'}],
+      R.aberto.map(a=>[fbr(a.data),(cli(a.cliente)||{}).nome||'(removido)',(srv(a.servico)||{}).nome||'—',{t:brl(a.preco),b:1,c:C.amb}]),{total:['','','Total a receber',brl(R.areceber)]})}
+
+  /* detalhamento */
+  if(op.detalhe){secao('Detalhamento dos atendimentos');
+    if(!R.L.length)aviso('Nenhum atendimento no período.');
+    else{const sit=a=>a.status==='cancelado'?{t:'Cancelado',c:C.mu}:a.status==='faltou'?{t:a.pago?'Falta (paga)':'Faltou',c:C.verm}:a.pago?{t:'Pago',c:C.verde,b:1}:a.status==='atendido'?{t:'A receber',c:C.amb,b:1}:{t:a.status==='confirmado'?'Confirmado':'Agendado',c:C.mu};
+      tabela([{t:'Data',w:54},{t:'Hora',w:40},{t:'Cliente',w:110},{t:'Serviço',w:106},{t:'Situação',w:66},{t:'Pagamento',w:80},{t:'Valor',w:59,a:'r'}],
+        R.L.map(a=>[fbr(a.data).slice(0,5)+'/'+fbr(a.data).slice(8),a.hora,(cli(a.cliente)||{}).nome||'(removido)',(srv(a.servico)||{}).nome||'—',sit(a),pgc(a.pagto)||'—',{t:brl(a.preco),c:a.status==='cancelado'?C.mu:C.txt,b:a.pago||a.status==='atendido'}]),
+        {fs:8.2,rowH:16,total:['','','','','Total faturado','',brl(R.faturado)]})}}
+
+  /* rodapé em todas as páginas */
+  P.pages.forEach((ops,i)=>{P.o=ops;P.line(M,H-40,W-M,H-40,C.borda,0.6);
+    P.text(`Minha Agenda · Relatório financeiro · ${per}`,M,H-26,{size:8,color:C.mu});P.text(`Página ${i+1} de ${P.pages.length}`,W-M,H-26,{size:8,color:C.mu,align:'r'})});
+  return P.build('Relatório financeiro '+per)}
+
+/* ---------- tela do relatório ---------- */
+let rp={sel:'mes',de:'',ate:'',clientes:true,pendencias:true,detalhe:true},pdfUrl=null;
+function periodoPreset(k){const h=today(),m0=h.slice(0,7);
+  if(k==='mes')return[m0+'-01',ultimoDia(m0)];
+  if(k==='passado'){const pm=iso(new Date(+h.slice(0,4),+h.slice(5,7)-2,1)).slice(0,7);return[pm+'-01',ultimoDia(pm)]}
+  if(k==='d30')return[addD(h,-29),h];
+  if(k==='ano')return[h.slice(0,4)+'-01-01',h.slice(0,4)+'-12-31'];
+  return null}
+function fRelatorio(){
+  if(!rp.de){[rp.de,rp.ate]=periodoPreset('mes')}
+  const opts=[['mes','Este mês'],['passado','Mês passado'],['d30','Últimos 30 dias'],['ano','Este ano'],['custom','Personalizado']];
+  open_(`<h2>📄 Relatório financeiro</h2>
+  <label style="margin-top:0">Período</label><div class="chips" id="r_p" style="margin-top:0">${opts.map(([k,t])=>`<button type="button" class="chip ${rp.sel===k?'on':''}" data-k="${k}">${t}</button>`).join('')}</div>
+  <div class="row2"><div><label>De</label><input type="date" id="r_de" value="${rp.de}"></div><div><label>Até</label><input type="date" id="r_ate" value="${rp.ate}"></div></div>
+  <div class="card" id="r_res" style="margin-top:12px;margin-bottom:0"></div>
+  <label>Incluir também</label><div class="chips" style="margin-top:0">${[['clientes','Ranking de clientes'],['pendencias','Pendências'],['detalhe','Lista detalhada']].map(([k,t])=>`<button type="button" class="chip ${rp[k]?'on':''}" data-o="${k}">${t}</button>`).join('')}</div>
+  <div class="hint">O PDF sempre traz os indicadores, o gráfico, as formas de pagamento e o faturamento por serviço.</div>
+  <div id="err"></div><div id="r_out"></div>
+  <div class="actions"><button class="btn" id="r_g">Gerar PDF</button><button class="btn sec" id="r_x">Fechar</button></div>`);
+  const resumo=()=>{const r=$('#r_res');if(!rp.de||!rp.ate||rp.de>rp.ate){r.innerHTML='<div class="hint" style="margin:0">Informe um período válido.</div>';return}
+    const R=calcRel(rp.de,rp.ate);r.innerHTML=`<div class="li"><span>Atendimentos faturados</span><b>${R.F.length}</b></div><div class="li" style="margin-top:6px"><span>Faturado</span><b>${brl(R.faturado)}</b></div><div class="li" style="margin-top:6px"><span>Recebido</span><b>${brl(R.recebido)}</b></div><div class="li" style="margin-top:6px"><span>A receber</span><b>${brl(R.areceber)}</b></div>`};
+  resumo();
+  document.querySelectorAll('#r_p .chip').forEach(c=>c.onclick=()=>{rp.sel=c.dataset.k;const p=periodoPreset(rp.sel);if(p){[rp.de,rp.ate]=p;$('#r_de').value=rp.de;$('#r_ate').value=rp.ate}
+    document.querySelectorAll('#r_p .chip').forEach(x=>x.classList.toggle('on',x===c));resumo()});
+  const dt=()=>{rp.de=$('#r_de').value;rp.ate=$('#r_ate').value;rp.sel='custom';document.querySelectorAll('#r_p .chip').forEach(x=>x.classList.toggle('on',x.dataset.k==='custom'));resumo()};
+  $('#r_de').onchange=dt;$('#r_ate').onchange=dt;
+  document.querySelectorAll('[data-o]').forEach(c=>c.onclick=()=>{rp[c.dataset.o]=!rp[c.dataset.o];c.classList.toggle('on',rp[c.dataset.o])});
+  $('#r_x').onclick=()=>{if(pdfUrl){URL.revokeObjectURL(pdfUrl);pdfUrl=null}close_()};
+  $('#r_g').onclick=()=>{const er=m=>$('#err').innerHTML=`<div class="err">${m}</div>`;$('#err').innerHTML='';
+    if(!rp.de||!rp.ate)return er('Informe as duas datas.');if(rp.de>rp.ate)return er('A data inicial precisa ser anterior à final.');
+    if(diasEntre(rp.de,rp.ate)>1830)return er('Escolha um período de até 5 anos.');
+    let bytes;try{bytes=montarRelatorio(rp)}catch(e){return er('Não consegui gerar o PDF: '+esc(e.message))}
+    if(pdfUrl)URL.revokeObjectURL(pdfUrl);
+    const blob=new Blob([bytes],{type:'application/pdf'}),nome=`relatorio-financeiro_${rp.de}_a_${rp.ate}.pdf`;pdfUrl=URL.createObjectURL(blob);
+    const arq=typeof File!=='undefined'?new File([blob],nome,{type:'application/pdf'}):null,podeCompartilhar=!!(arq&&navigator.canShare&&navigator.canShare({files:[arq]}));
+    $('#r_out').innerHTML=`<div class="card" style="margin-top:12px;margin-bottom:0;border-color:var(--pm)"><div class="n">✅ PDF pronto</div><div class="s">${esc(nome)} · ${Math.max(1,Math.round(bytes.length/1024))} KB</div>
+      <div class="actions" style="margin-top:10px">${podeCompartilhar?'<button class="btn sm" id="r_sh">Compartilhar / Salvar</button>':''}<a class="btn sm ${podeCompartilhar?'sec':''}" id="r_dl" download="${esc(nome)}" href="${pdfUrl}">Baixar</a><a class="btn sm sec" target="_blank" rel="noopener" href="${pdfUrl}">Abrir</a></div></div>`;
+    const sh=$('#r_sh');sh&&(sh.onclick=()=>navigator.share({files:[arq],title:'Relatório financeiro'}).catch(()=>{}))}}
+
+if(locked)mostrarLock();else{render();boasVindas()}
 </script>
 <script>
 /* Instalação e uso sem internet (só funciona em endereço https). */
